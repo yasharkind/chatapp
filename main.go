@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"golang.org/x/net/websocket"
 )
 
@@ -40,28 +41,23 @@ type Server struct {
 	denpaController controller.DenpaController
 
 	config *appconfig.Config
-	
+
 	hostname string
 }
 
 func NewServer(config *appconfig.Config) *Server {
 
 	usersrv := service.NewUserService(config)
-	msgsrv :=  service.NewMessageService(config)
-	
+	msgsrv := service.NewMessageService(config)
+
 	s := &Server{
-		config: config,
-		conns: make(map[*websocket.Conn]string),
+		config:         config,
+		conns:          make(map[*websocket.Conn]string),
 		messageService: msgsrv,
-		userService: usersrv,
-		userController: *controller.NewUserController(config, usersrv),
-		denpaController: *controller.NewDenpaController(config, service.NewUserService(config)),
+		userService:    usersrv,
 	}
 
-
-	s.messageController = *controller.NewMessageController(config, msgsrv, usersrv, s.broadcast);
-
-	if (s.config.Server.TLS) {
+	if config.Server.TLS {
 		s.hostname = "https://" + config.Server.Host + ":"
 	} else {
 		s.hostname = "http://" + config.Server.Host + ":"
@@ -85,81 +81,76 @@ func splitLines(s string) []string {
 
 func (s *Server) handleWS(ws *websocket.Conn) {
 	var address = ws.RemoteAddr().String()
-	
-	if (!(strings.Contains(address, "touhou.ir") || strings.Contains(address, "localhost"))){
+
+	if !(strings.Contains(address, "touhou.ir") || strings.Contains(address, "localhost")) {
 		ws.Close()
 		return
 	}
 	fmt.Println("new incoming connection from client: ", ws.RemoteAddr())
 
-
-	
-	
 	s.readLoop(ws)
 }
 
-func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
-
-	file, handler, err := r.FormFile("file")
+func (s *Server) handleUpload(ctx *gin.Context) {
+	handler, err := ctx.FormFile("file")
 	os.ReadDir("uploads/")
-	token := r.FormValue("token")
+	token := ctx.PostForm("token")
 
 	user := s.userService.Validate(token)
 
 	if err != nil {
 		fmt.Println("formfile error: ", err)
-		w.WriteHeader(400)
-		return 
+		ctx.Status(400)
+		return
 	}
 
 	if user == nil {
 		fmt.Println("invalid token")
-		w.WriteHeader(400)
+		ctx.Status(400)
 		return
 	}
 
-	defer file.Close()
-	content, err := io.ReadAll(file)
+	content, err := handler.Open()
+	if err != nil {
+		fmt.Println("open error: ", err)
+		ctx.Status(400)
+		return
+	}
+	defer content.Close()
+	fileBytes, err := io.ReadAll(content)
 	filenameSplit := strings.Split(handler.Filename, ".")
 	filename := strings.Join(filenameSplit[0:len(filenameSplit)-1], "") + time.Now().Format("15_04_05.") + filenameSplit[len(filenameSplit)-1]
-	err = os.WriteFile("uploads/" + filename, content, 0644)
-
+	err = os.WriteFile("uploads/"+filename, fileBytes, 0644)
 	if err != nil {
 		fmt.Println("write error: ", err)
 	}
 
-	if err != nil {
-		fmt.Println("handleUpload error: ", err)
-	}
-
-	msg := objects.Message {
-		Id: 0,
-		Sender: user,
+	msg := objects.Message{
+		Id:      0,
+		Sender:  user,
 		Content: s.hostname + "/files/" + filename,
-		Time:  time.Now().Local(),
+		Time:    time.Now().Local(),
 	}
 
-	
 	s.mu.Lock()
 	savedmsg := s.messageService.Save(msg)
 	s.mu.Unlock()
 	resMsg := dto_out.SendMessage{
-			Action: opcodes.SendMessage,
-			Id: savedmsg.Id,
-			Sender: savedmsg.Sender.Username,
-			SenderId: savedmsg.Sender.Id,
-			Content: savedmsg.Content,
-			Time: savedmsg.Time.Format("15:04:05"),
-			Avatar: savedmsg.Sender.Avatar,
-		}
+		Action:   opcodes.SendMessage,
+		Id:       savedmsg.Id,
+		Sender:   savedmsg.Sender.Username,
+		SenderId: savedmsg.Sender.Id,
+		Content:  savedmsg.Content,
+		Time:     savedmsg.Time.Format("15:04:05"),
+		Avatar:   savedmsg.Sender.Avatar,
+	}
 	fmt.Println("uplaoded file: ", filename)
 
 	s.broadcast(&resMsg)
-	w.WriteHeader(http.StatusOK)
+	ctx.Status(http.StatusOK)
 }
 
 func (s *Server) readLoop(ws *websocket.Conn) {
-	// TODO: move this into a SendMessage http handler then broadcast with opcode from there
 	decoder := json.NewDecoder(ws)
 	for {
 		var msg dto_in.Message
@@ -178,8 +169,7 @@ func (s *Server) readLoop(ws *websocket.Conn) {
 			continue
 		}
 
-		// auth
-		switch msg.OpCode{
+		switch msg.OpCode {
 		case opcodes.Auth:
 			s.mu.Lock()
 			s.conns[ws] = msg.Token
@@ -187,27 +177,25 @@ func (s *Server) readLoop(ws *websocket.Conn) {
 
 		case opcodes.SendMessage:
 			message := &objects.Message{
-				Id: 0,
-				Sender: user,
-				Time: time.Now().Local(),
+				Id:      0,
+				Sender:  user,
+				Time:    time.Now().Local(),
 				Content: msg.Content,
 			}
 
-		
-	
 			s.mu.Lock()
 			savedmsg := s.messageService.Save(*message)
 			s.mu.Unlock()
 			resMsg := dto_out.SendMessage{
-				Action: msg.OpCode,
-				Id: savedmsg.Id,
-				Sender: savedmsg.Sender.Username,
+				Action:   msg.OpCode,
+				Id:       savedmsg.Id,
+				Sender:   savedmsg.Sender.Username,
 				SenderId: savedmsg.Sender.Id,
-				Content: savedmsg.Content,
-				Time: savedmsg.Time.Format("15:04:05"),
-				Avatar: savedmsg.Sender.Avatar,
+				Content:  savedmsg.Content,
+				Time:     savedmsg.Time.Format("15:04:05"),
+				Avatar:   savedmsg.Sender.Avatar,
 			}
-        	
+
 			if strings.HasPrefix(message.Content, ">profile") {
 				messageSplit := strings.Split(message.Content, " ")
 				if len(messageSplit) == 2 {
@@ -219,16 +207,14 @@ func (s *Server) readLoop(ws *websocket.Conn) {
 					s.mu.Unlock()
 				}
 			}
-        	
 
 			jsonMsg := fmt.Sprintf("%s-%s: %s", time.Now().Local(), user.Username, msg.Content)
 			fmt.Println(jsonMsg)
 			s.broadcast(&resMsg)
-	
-		}	
+
+		}
 	}
 }
-
 
 func (s *Server) broadcast(r dto_out.WebSockRes) {
 	s.mu.Lock()
@@ -245,7 +231,7 @@ func (s *Server) broadcast(r dto_out.WebSockRes) {
 				s.mu.Unlock()
 				return
 			}
-			switch r.OpCode(){
+			switch r.OpCode() {
 			case opcodes.SendMessage, opcodes.DeleteMessage, opcodes.EditMessage:
 				b, err := json.Marshal(r)
 				if err != nil {
@@ -257,7 +243,7 @@ func (s *Server) broadcast(r dto_out.WebSockRes) {
 					fmt.Println("write err ", err)
 					ws.Close()
 					s.mu.Lock()
-					
+
 					delete(s.conns, ws)
 					s.mu.Unlock()
 				}
@@ -269,24 +255,48 @@ func (s *Server) broadcast(r dto_out.WebSockRes) {
 	}
 }
 
+func (s *Server) setupRoutes(router *gin.Engine) {
+	group := router.Group("/", middlewares.CorsMiddleware())
+	{
+		controller.NewUserController(group, s.config, s.userService)
+		controller.NewMessageController(group, s.config, s.messageService, s.userService, s.broadcast)
+		controller.NewDenpaController(group, s.config, s.userService)
+	}
 
-func main(){
+	router.GET("/ws", func(ctx *gin.Context) {
+		handler := websocket.Handler(s.handleWS)
+		handler.ServeHTTP(ctx.Writer, ctx.Request)
+	})
+
+	router.POST("/upload", middlewares.CorsMiddleware(), s.handleUpload)
+
+	router.Static("/files/", "uploads")
+}
+
+func main() {
 	config, err := appconfig.NewConfig("conf/app_cfg.yml")
 	if err != nil {
 		fmt.Println("error loading config: ", err)
 	}
+
 	server := NewServer(config)
-	http.Handle("/ws", websocket.Handler(server.handleWS))
-	http.Handle("/upload", middlewares.CorsMiddleware(http.HandlerFunc(server.handleUpload)))
-	http.Handle("/files/", middlewares.CorsMiddleware(http.StripPrefix("/files/", http.FileServer(http.Dir("uploads")))))
 
+	router := gin.Default()
+	server.setupRoutes(router)
 
-	port := fmt.Sprintf(":%d", server.config.Server.Port)
-	fmt.Println("Listening on port " + port)
+	srv := &http.Server{
+		Addr:    fmt.Sprintf(":%d", config.Server.Port),
+		Handler: router,
+	}
 
-	if server.config.Server.TLS {
-		http.ListenAndServeTLS(port, "fullchain.pem", "privkey.pem", nil)
+	fmt.Println("Listening on port", config.Server.Port)
+
+	if config.Server.TLS {
+		err = srv.ListenAndServeTLS("fullchain.pem", "privkey.pem")
 	} else {
-		http.ListenAndServe(port, nil)
+		err = srv.ListenAndServe()
+	}
+	if err != nil && err != http.ErrServerClosed {
+		fmt.Println("server error: ", err)
 	}
 }

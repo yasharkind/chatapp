@@ -4,70 +4,60 @@ import (
 	"chatapp/base/appconfig"
 	dto_in "chatapp/dto/in"
 	dto_out "chatapp/dto/out"
-	"chatapp/middlewares"
 	service "chatapp/services"
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
+
+	"github.com/gin-gonic/gin"
 )
 
 type UserController struct {
-	userService service.UserService 
-	config *appconfig.Config
+	userService service.UserService
+	config      *appconfig.Config
 }
 
-func (c *UserController) handleLogin(w http.ResponseWriter, r *http.Request){
-	var user_dto *dto_in.User
-	decoder := json.NewDecoder(r.Body)
-	if err := decoder.Decode(&user_dto); err != nil {
-		w.WriteHeader(http.StatusBadRequest)
+func (c *UserController) HandleLogin(ctx *gin.Context) {
+	var user_dto dto_in.User
+	if err := ctx.ShouldBindJSON(&user_dto); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		fmt.Println("decode error: ", err)
 		return
 	}
 	token, err := c.userService.JWTByUsernameAndPassword(user_dto.Username, user_dto.Password)
 	if err != nil {
 		fmt.Println("jwt error: ", err)
-		w.WriteHeader(403)
+		ctx.Status(http.StatusForbidden)
+		return
 	}
-	w.Write([]byte(token))
+	ctx.String(http.StatusOK, token)
 }
 
-func (c *UserController) handleUser(w http.ResponseWriter, r *http.Request) {
-	var token = strings.Join(r.Header["Authorization"], "")
+func (c *UserController) HandleUser(ctx *gin.Context) {
+	token := ctx.GetHeader("Authorization")
 	user := c.userService.Validate(token)
 	if user == nil {
-		w.WriteHeader(404)
+		ctx.Status(http.StatusNotFound)
 		return
 	}
 	res := dto_out.User{
-		Id: user.Id,
+		Id:       user.Id,
 		Username: user.Username,
-		Avatar: user.Avatar,
+		Avatar:   user.Avatar,
 	}
-	marshaled, err := json.Marshal(res)
-	if err != nil {
-		println(err)
-		w.WriteHeader(401)
-		return
-	}
-	w.Write(marshaled)
+	ctx.JSON(http.StatusOK, res)
 }
 
-
-func NewUserController(config *appconfig.Config, userService service.UserService) *UserController {
+func NewUserController(router *gin.RouterGroup, config *appconfig.Config, userService service.UserService) *UserController {
 	c := UserController{
-		config: config,
+		config:      config,
 		userService: userService,
 	}
 
-	http.Handle("/avatar/",  middlewares.CorsMiddleware(http.StripPrefix("/avatar/", http.FileServer(http.Dir("avatars")))))
+	router.Static("/avatar/", "avatars")
 
-	http.Handle("/login", middlewares.CorsMiddleware(http.HandlerFunc(c.handleLogin)))
+	router.POST("/login", c.HandleLogin)
 
-	http.Handle("/user", middlewares.CorsMiddleware(http.HandlerFunc(c.handleUser)))
+	router.Any("/user", c.HandleUser)
 
 	return &c
-
 }
-

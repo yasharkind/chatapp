@@ -5,251 +5,231 @@ import (
 	dto_in "chatapp/dto/in"
 	"chatapp/dto/in/opcodes"
 	dto_out "chatapp/dto/out"
-	"chatapp/middlewares"
 	"chatapp/objects"
 	service "chatapp/services"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
-
 type MessageController struct {
-	config *appconfig.Config
+	config         *appconfig.Config
 	messageService service.MessageService
-	userService service.UserService
-	mu sync.Mutex
-	broadcast func(dto_out.WebSockRes)
+	userService    service.UserService
+	mu             sync.Mutex
+	broadcast      func(dto_out.WebSockRes)
 }
 
-func (c *MessageController) handleMessageHistory(w http.ResponseWriter, r *http.Request) {
-	token := strings.Join(r.Header["Authorization"], "")
-	if (token == "") {
+func (c *MessageController) HandleMessageHistory(ctx *gin.Context) {
+	token := ctx.GetHeader("Authorization")
+	if token == "" {
 		fmt.Println("token is empty")
+		ctx.Status(http.StatusUnauthorized)
 		return
 	}
 	user := c.userService.Validate(token)
 	if user == nil {
 		fmt.Println("user not found")
+		ctx.Status(http.StatusUnauthorized)
 		return
 	}
 	c.mu.Lock()
 	messageList := c.messageService.FindByLimitOffset(c.config.Server.MessageLimit, 0)
 	c.mu.Unlock()
-	
+
 	var messageDtos []dto_out.SendMessage
 	for _, message := range messageList {
 		messageDtos = append(messageDtos, dto_out.SendMessage{
-			Id: message.Id,
-			Sender: message.Sender.Username,
+			Id:       message.Id,
+			Sender:   message.Sender.Username,
 			SenderId: message.Sender.Id,
-			Content: message.Content,
-			Avatar: message.Sender.Avatar,
-			Time: message.Time.Local().Format("15:04:05"),
+			Content:  message.Content,
+			Avatar:   message.Sender.Avatar,
+			Time:     message.Time.Local().Format("15:04:05"),
 		})
 	}
 	dto := dto_out.Auth{
-		Token: token,
+		Token:    token,
 		Messages: messageDtos,
 	}
-	marshaled, err := json.Marshal(dto)
-	if err != nil {
-		fmt.Println("marshal error: ", err)
-	}
-	if _, err := w.Write(marshaled); err != nil {
-		fmt.Println("write error: ", err)
-	}
+	ctx.JSON(http.StatusOK, dto)
 }
 
-func (c *MessageController) handleSendMessage(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
-		w.WriteHeader(404)
-		return
-	}
-	var token = strings.Join(r.Header["Authorization"], "")
+func (c *MessageController) HandleSendMessage(ctx *gin.Context) {
+	token := ctx.GetHeader("Authorization")
 	user := c.userService.Validate(token)
 	if user == nil {
-		w.WriteHeader(403)
+		ctx.Status(http.StatusForbidden)
 		println("POST /message user not found")
 		return
 	}
 	var dto dto_in.SendMessage
-	decoder := json.NewDecoder(r.Body)
-	decoder.Decode(&dto)
+	if err := ctx.ShouldBindJSON(&dto); err != nil {
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
 	msg := objects.Message{
-		Id: 0,
-		Time: time.Now().Local(),
+		Id:      0,
+		Time:    time.Now().Local(),
 		Content: dto.Content,
-		Sender: user,
+		Sender:  user,
 	}
 	c.mu.Lock()
 	message := c.messageService.Save(msg)
 	c.mu.Unlock()
 	wsR := dto_out.SendMessage{
-		Action: opcodes.SendMessage,
-		Id: message.Id,
-		Sender: user.Username,
+		Action:   opcodes.SendMessage,
+		Id:       message.Id,
+		Sender:   user.Username,
 		SenderId: user.Id,
-		Content: message.Content,
-		Avatar: user.Avatar,
-		Time: message.Time.Local().Format("15:04:05"),
+		Content:  message.Content,
+		Avatar:   user.Avatar,
+		Time:     message.Time.Local().Format("15:04:05"),
 	}
 
 	c.broadcast(&wsR)
+	ctx.JSON(http.StatusOK, wsR)
 }
 
-func (c *MessageController) handleEditMessage(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
-		w.WriteHeader(404)
-		return
-	}
-	var token = strings.Join(r.Header["Authorization"], "")
+func (c *MessageController) HandleEditMessage(ctx *gin.Context) {
+	token := ctx.GetHeader("Authorization")
 	user := c.userService.Validate(token)
 	if user == nil {
-		w.WriteHeader(403)
+		ctx.Status(http.StatusForbidden)
 		return
 	}
 	var dto dto_in.EditMessage
-	decoder := json.NewDecoder(r.Body)
-	decoder.Decode(&dto)
-
-	message, err := c.messageService.FindById(dto.MessageId)
-	if err != nil{
-		println("DeleteMessage error 1: ", err)
-		w.WriteHeader(401)
+	if err := ctx.ShouldBindJSON(&dto); err != nil {
+		ctx.Status(http.StatusBadRequest)
 		return
 	}
-	if (message.Sender.Id != user.Id) {
+
+	message, err := c.messageService.FindById(dto.MessageId)
+	if err != nil {
+		println("DeleteMessage error 1: ", err)
+		ctx.Status(http.StatusUnauthorized)
+		return
+	}
+	if message.Sender.Id != user.Id {
 		println("DeleteMessage error 2: no permission ", message.Sender.Id, user.Id)
-		w.WriteHeader(403)
+		ctx.Status(http.StatusForbidden)
 		return
 	}
 	newmsg := objects.Message{
-		Id: message.Id,
+		Id:      message.Id,
 		Content: dto.NewContent,
-		Sender: message.Sender,
-		Time: message.Time,
+		Sender:  message.Sender,
+		Time:    message.Time,
 	}
 	msg, err := c.messageService.UpdateById(dto.MessageId, newmsg)
 	if err != nil {
 		println("DeleteMessage error 3: ", err)
-		w.WriteHeader(401)
+		ctx.Status(http.StatusUnauthorized)
 		return
 	}
 	response := &dto_out.EditMessage{
-		Action: opcodes.EditMessage,
-		Id: dto.MessageId,
+		Action:    opcodes.EditMessage,
+		Id:        dto.MessageId,
 		NewContent: msg.Content,
 	}
 
 	log := fmt.Sprintf("%s-%s: Edited Message %d content: %s", time.Now().Local(), user.Username, dto.MessageId, dto.NewContent)
 	println(log)
 	c.broadcast(response)
-	w.WriteHeader(200)
+	ctx.JSON(http.StatusOK, response)
 }
 
-func (c *MessageController) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
-		w.WriteHeader(404)
-		return
-	}
-	var token = strings.Join(r.Header["Authorization"], "")
+func (c *MessageController) HandleDeleteMessage(ctx *gin.Context) {
+	token := ctx.GetHeader("Authorization")
 	user := c.userService.Validate(token)
 	if user == nil {
-		w.WriteHeader(404)
+		ctx.Status(http.StatusNotFound)
 		return
 	}
 	var dto dto_in.DeleteMessage
-	decoder := json.NewDecoder(r.Body)
-	decoder.Decode(&dto)
-
-	message, err := c.messageService.FindById(dto.MessageId)
-	if err != nil{
-		println("DeleteMessage error 1: ", err)
-		w.WriteHeader(401)
+	if err := ctx.ShouldBindJSON(&dto); err != nil {
+		ctx.Status(http.StatusBadRequest)
 		return
 	}
-	if (message.Sender.Id != user.Id) {
+
+	message, err := c.messageService.FindById(dto.MessageId)
+	if err != nil {
+		println("DeleteMessage error 1: ", err)
+		ctx.Status(http.StatusUnauthorized)
+		return
+	}
+	if message.Sender.Id != user.Id {
 		println("DeleteMessage error 2: no permission ", message.Sender.Id, user.Id)
-		w.WriteHeader(403)
+		ctx.Status(http.StatusForbidden)
 		return
 	}
 	err = c.messageService.DeleteById(dto.MessageId)
 	if err != nil {
 		println("DeleteMessage error 3: ", err)
-		w.WriteHeader(401)
+		ctx.Status(http.StatusUnauthorized)
 		return
 	}
 	response := &dto_out.DeleteMessage{
 		Action: opcodes.DeleteMessage,
-		Id: dto.MessageId,
+		Id:     dto.MessageId,
 	}
 
 	log := fmt.Sprintf("%s-%s: Deleted Message %d", time.Now().Local(), user.Username, dto.MessageId)
 	println(log)
 	c.broadcast(response)
-	w.WriteHeader(200)
+	ctx.JSON(http.StatusOK, response)
 }
 
-
-func (c *MessageController) handleLoadMoreMessages(w http.ResponseWriter, r *http.Request) {
-	token := strings.Join(r.Header["Authorization"], "")
+func (c *MessageController) HandleLoadMoreMessages(ctx *gin.Context) {
+	token := ctx.GetHeader("Authorization")
 
 	user := c.userService.Validate(token)
 
 	if user == nil {
-		w.WriteHeader(403)
+		ctx.Status(http.StatusForbidden)
 		return
 	}
 
-	offset, err := strconv.Atoi(r.PathValue("offset"))
-
+	offset, err := strconv.Atoi(ctx.Param("offset"))
 	if err != nil {
-		w.WriteHeader(401)
+		ctx.Status(http.StatusUnauthorized)
 		return
 	}
-	messages := c.messageService.FindByLimitOffset(c.config.Server.MessageLimit, offset * c.config.Server.MessageLimit)
+	messages := c.messageService.FindByLimitOffset(c.config.Server.MessageLimit, offset*c.config.Server.MessageLimit)
 
 	var dto []dto_out.SendMessage
 	for _, message := range messages {
 		obj := dto_out.SendMessage{
-			Id: message.Id,
-			Sender: message.Sender.Username,
+			Id:       message.Id,
+			Sender:   message.Sender.Username,
 			SenderId: message.Sender.Id,
-			Content: message.Content,
-			Avatar: message.Sender.Avatar,
-			Time: message.Time.Local().Format("15:04:05") ,
+			Content:  message.Content,
+			Avatar:   message.Sender.Avatar,
+			Time:     message.Time.Local().Format("15:04:05"),
 		}
 		dto = append(dto, obj)
 	}
 
-	marshaled, err := json.Marshal(dto)
-	if err != nil {
-		println("/messages marshal error: ", err)
-	}
-
-	w.Write(marshaled)
+	ctx.JSON(http.StatusOK, dto)
 }
 
-
-
-func NewMessageController (config *appconfig.Config, messageService service.MessageService, userService service.UserService, broadcast func(dto_out.WebSockRes)) *MessageController{
+func NewMessageController(router *gin.RouterGroup, config *appconfig.Config, messageService service.MessageService, userService service.UserService, broadcast func(dto_out.WebSockRes)) *MessageController {
 	c := MessageController{
-		config: config,
+		config:         config,
 		messageService: messageService,
-		userService: userService,
-		broadcast: broadcast,
+		userService:    userService,
+		broadcast:      broadcast,
 	}
-	http.Handle("/auth", middlewares.CorsMiddleware(http.HandlerFunc(c.handleMessageHistory)))
-	http.Handle("/deletemessage", middlewares.CorsMiddleware(http.HandlerFunc(c.handleDeleteMessage)))
-	http.Handle("/editmessage",  middlewares.CorsMiddleware(http.HandlerFunc(c.handleEditMessage)))
-	http.Handle("GET /message/{offset}",  middlewares.CorsMiddleware(http.HandlerFunc(c.handleLoadMoreMessages)))
-	http.Handle("POST /message",  middlewares.CorsMiddleware(http.HandlerFunc(c.handleSendMessage)))
-	http.Handle("OPTIONS /message/{offset}",  middlewares.CorsMiddleware(http.HandlerFunc(c.handleLoadMoreMessages)))
+
+	router.Any("/auth", c.HandleMessageHistory)
+	router.POST("/deletemessage", c.HandleDeleteMessage)
+	router.POST("/editmessage", c.HandleEditMessage)
+	router.GET("/message/:offset", c.HandleLoadMoreMessages)
+	router.POST("/message", c.HandleSendMessage)
 
 	return &c
 }

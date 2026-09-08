@@ -2,33 +2,43 @@ package controller
 
 import (
 	"chatapp/base/appconfig"
-	"chatapp/middlewares"
 	service "chatapp/services"
-	"encoding/json"
+	"fmt"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 )
 
 type DenpaController struct {
 	denpaService service.DenpaService
+	s3Service service.S3Service
 }
 
-func (c *DenpaController) handleDenpa(w http.ResponseWriter, _ *http.Request) {
+func (c *DenpaController) HandleDenpa(ctx *gin.Context) {
 	denpas := c.denpaService.FindAll()
-	marshaled, err := json.Marshal(denpas)
-	if err != nil {
-		println("handleDenpa, Marshal error")
-	}
-
-	w.Write(marshaled)
+	ctx.JSON(http.StatusOK, denpas)
 }
 
-func NewDenpaController(config *appconfig.Config, userService service.UserService) *DenpaController {
+func (c * DenpaController) HandleListDir(ctx *gin.Context) {
+	path := ctx.Param("path")
+	fmt.Println(path)
+	lsdir, err := c.s3Service.ListDir(fmt.Sprintf("denpa%s/", path))
+	if err != nil {
+		ctx.JSON(500, err)
+		return
+	}
+	ctx.JSON(200, lsdir)
+}
+
+func NewDenpaController(router *gin.RouterGroup, config *appconfig.Config, userService service.UserService) *DenpaController {
 	c := DenpaController{
 		denpaService: service.NewDenpaService(config),
+		s3Service: service.NewS3Service(config),
 	}
 
-	http.Handle("/denpa",  middlewares.CorsMiddleware(http.HandlerFunc(c.handleDenpa)))
-	http.Handle("/denpas/", middlewares.CorsMiddleware(http.StripPrefix("/denpas/", http.FileServer(http.Dir("denpa")))))
+	router.GET("/denpa", c.HandleListDir)
+	router.GET("/denpa/*path", c.HandleListDir)
+	router.Static("/denpas/", "denpa")
 
 	return &c
 }

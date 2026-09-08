@@ -23,6 +23,13 @@ type Config struct {
 		} `yaml:"mysql"`
 	} `yaml:"database"`
 	Secret string `yaml:"secret"`
+	S3 struct {
+		Region    string `yaml:"region"`
+		Bucket    string `yaml:"bucket"`
+		AccessKey string `yaml:"access_key"`
+		SecretKey string `yaml:"secret_key"`
+		Endpoint  string `yaml:"endpoint"`
+	} `yaml:"s3"`
 }
 
 func NewConfig(configPath string) (*Config, error) {
