@@ -150,7 +150,7 @@ func (s *s3Service) ListDirRecur() (*DirNode, error) {
 
 func (s *s3Service) recur(name, path string, depth int) (*DirNode, error) {
 	node := &DirNode{Name: name, Path: path}
-	if depth > 1 {
+	if depth > 2 {
 		return node, nil
 	}
 
@@ -202,10 +202,21 @@ func NewS3Service(config *appconfig.Config) S3Service {
 		o.UsePathStyle = true
 	})
 
-	return &s3Service{
+	s3service := &s3Service{
 		client: client,
 		bucket: s3cfg.Bucket,
 		cache:  make(map[string]cacheEntry),
 		locks:  make(map[string]*sync.Mutex),
 	}
+
+	s3service.getOrList("/")
+
+	ticker := time.NewTicker(3 * time.Hour)
+	go func() {
+		for range ticker.C{
+			s3service.getOrList("/")
+		}
+	}()
+
+	return s3service
 }
