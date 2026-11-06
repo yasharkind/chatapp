@@ -229,6 +229,7 @@ func NewMessageController(router *gin.RouterGroup, config *appconfig.Config, mes
 	router.POST("/deletemessage", c.HandleDeleteMessage)
 	router.POST("/editmessage", c.HandleEditMessage)
 	router.GET("/message/:offset", c.HandleLoadMoreMessages)
+	router.OPTIONS("/message/:offset", c.HandleLoadMoreMessages)
 	router.POST("/message", c.HandleSendMessage)
 
 	return &c
