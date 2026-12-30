@@ -61,7 +61,7 @@ func (dao *messageDao) DeleteById(id int) error {
 
 func (dao *messageDao) queryWithSender(limit int, offset int, id *int) ([]*objects.Message, error) {
 	query := dao.db.Table("message").
-		Select("message.ID AS id, message.sender_id AS sender_id, message.timestamp AS timestamp, message.content AS content, u.id AS user_id, u.username AS username, u.password AS password, u.avatar AS avatar").
+		Select("message.ID AS id, message.sender_id AS sender_id, message.timestamp AS timestamp, message.content AS content, u.id AS user_id, u.username AS username, u.password AS password, u.avatar AS avatar, u.permission AS permission, u.bio AS bio").
 		Joins("JOIN user AS u ON u.ID = message.sender_id")
 
 	if id != nil {

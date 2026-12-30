@@ -36,9 +36,11 @@ func NewUserDao(config *appconfig.Config) UserDao {
 
 func (dao *userDao) Create(user objects.User) (int, error) {
 	model := userModel{
-		Username: user.Username,
-		Password: user.Password,
-		Avatar:   user.Avatar,
+		Username:   user.Username,
+		Password:   user.Password,
+		Avatar:     user.Avatar,
+		Permission: permissionToString(user.Permission),
+		Bio:        user.Bio,
 	}
 	if err := dao.db.Create(&model).Error; err != nil {
 		fmt.Println("create error: ", err)
@@ -97,9 +99,11 @@ func (dao *userDao) FindById(id int) (*objects.User, error) {
 
 func (dao *userDao) UpdateById(id int, user objects.User) (*objects.User, error) {
 	result := dao.db.Model(&userModel{}).Where("id = ?", id).Updates(map[string]interface{}{
-		"username": user.Username,
-		"password": user.Password,
-		"avatar":   user.Avatar,
+		"username":   user.Username,
+		"password":   user.Password,
+		"avatar":     user.Avatar,
+		"permission": permissionToString(user.Permission),
+		"bio":        user.Bio,
 	})
 	if result.Error != nil {
 		log.Println("update error: ", result.Error)
@@ -113,15 +117,12 @@ func (dao *userDao) UpdateById(id int, user objects.User) (*objects.User, error)
 }
 
 func (dao *userDao) ExistsByUsername(username string) bool {
-	rows, err := dao.DAO.Query("SELECT COUNT(*) FROM user WHERE username = ?", username)
-	if err != nil {
+	var count int64
+	if err := dao.db.Model(&userModel{}).Where("username = ?", username).Count(&count).Error; err != nil {
 		log.Println("ExistsByUsername error: ", err)
+		return false
 	}
-	defer rows.Close()
-	if rows.Next() {
-		return true
-	}
-	return false
+	return count > 0
 }
 
 func (dao *userDao) FindByUsernameAndPassword(username string, password string) (*objects.User, error) {
