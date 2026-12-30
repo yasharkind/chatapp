@@ -16,6 +16,7 @@ type UserDao interface {
 	FindById(id int) (*objects.User, error)
 	UpdateById(id int, user objects.User) (*objects.User, error)
 	FindByUsernameAndPassword(username string, password string) (*objects.User, error)
+	ExistsByUsername(username string) bool
 }
 
 type userDao struct {
@@ -84,14 +85,14 @@ func (dao *userDao) QueryAll(offset int, limit int) ([]*objects.User, int, error
 	defer rows.Close()
 
 	var users []*objects.User
-	for rows.Next(){
+	for rows.Next() {
 		var user objects.User
 		err := rows.Scan(&user.Id, &user.Username, &user.Password, &user.Avatar)
 		if err != nil {
 			fmt.Println("Query error: ", err)
 			return nil, 0, err
 		}
-		users= append(users, &user)
+		users = append(users, &user)
 	}
 	return users, total, nil
 }
@@ -115,7 +116,7 @@ func (dao *userDao) FindById(id int) (*objects.User, error) {
 	return &user, nil
 }
 
-func  (dao *userDao) UpdateById(id int, user objects.User) (*objects.User, error) {
+func (dao *userDao) UpdateById(id int, user objects.User) (*objects.User, error) {
 	_, err := dao.DAO.Exec("UPDATE user SET username=?, password=?, avatar=? WHERE id=?", user.Username, user.Password, user.Avatar, id)
 
 	if err != nil {
@@ -123,6 +124,18 @@ func  (dao *userDao) UpdateById(id int, user objects.User) (*objects.User, error
 	}
 
 	return &user, nil
+}
+
+func (dao *userDao) ExistsByUsername(username string) bool {
+	rows, err := dao.DAO.Query("SELECT COUNT(*) FROM user WHERE username = ?", username)
+	if err != nil {
+		log.Println("ExistsByUsername error: ", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return true
+	}
+	return false
 }
 
 func (dao *userDao) FindByUsernameAndPassword(username string, password string) (*objects.User, error) {
