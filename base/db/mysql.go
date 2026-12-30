@@ -2,45 +2,45 @@ package db
 
 import (
 	"database/sql"
-	_ "github.com/go-sql-driver/mysql"
+
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
 
 type mySqlDB struct {
-	db *sql.DB
+	db    *gorm.DB
+	sqlDB *sql.DB
 }
 
 func NewMysql() *mySqlDB {
-	return &mySqlDB{nil}
+	return &mySqlDB{}
 }
 
 func (db *mySqlDB) Init(url string, MaxIdleCons int, MaxOpenCons int) error {
-	var err error
-	db.db, err = sql.Open("mysql", url+"?parseTime=true")
+	gormDB, err := gorm.Open(mysql.Open(url+"?parseTime=true"), &gorm.Config{})
 	if err != nil {
 		return err
 	}
 
-	db.db.SetMaxIdleConns(MaxIdleCons)
-	db.db.SetMaxOpenConns(MaxOpenCons)
+	sqlDB, err := gormDB.DB()
+	if err != nil {
+		return err
+	}
+
+	sqlDB.SetMaxIdleConns(MaxIdleCons)
+	sqlDB.SetMaxOpenConns(MaxOpenCons)
+
+	db.db = gormDB
+	db.sqlDB = sqlDB
 	return nil
 }
 
 func (db *mySqlDB) Close() {
-	if db.db != nil {
-		db.db.Close()
+	if db.sqlDB != nil {
+		db.sqlDB.Close()
 	}
 }
 
-func (db *mySqlDB) Query(query string, args ...interface{}) (*sql.Rows, error) {
-	return db.db.Query(query, args...)
+func (db *mySqlDB) DB() *gorm.DB {
+	return db.db
 }
-
-func (db *mySqlDB) Exec(query string, args ...interface{}) (sql.Result, error) {
-	return db.db.Exec(query, args...)
-}
-
-func (db *mySqlDB) BeginTX () (*sql.Tx, error) {
-	return db.db.Begin()
-}
-
-

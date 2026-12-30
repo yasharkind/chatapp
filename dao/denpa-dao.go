@@ -5,6 +5,8 @@ import (
 	"chatapp/base/db"
 	"chatapp/objects"
 	"fmt"
+
+	"gorm.io/gorm"
 )
 
 type DenpaDao interface {
@@ -12,7 +14,7 @@ type DenpaDao interface {
 }
 
 type denpaDao struct {
-	db.DAO
+	db *gorm.DB
 }
 
 func NewDenpaDao(config *appconfig.Config) DenpaDao {
@@ -21,39 +23,25 @@ func NewDenpaDao(config *appconfig.Config) DenpaDao {
 	if err != nil {
 		fmt.Println("sql connection error: ", err)
 	}
-	return &denpaDao{DAO: _db}
+	return &denpaDao{db: _db.DB()}
 }
 
 func (dao *denpaDao) QueryAll() ([]*objects.Denpa, int, error) {
-	count, err := dao.DAO.Query("SELECT COUNT(*) FROM denpa")
-	if err != nil {
+	var total int64
+	if err := dao.db.Model(&denpaModel{}).Count(&total).Error; err != nil {
 		fmt.Println("Query error: ", err)
 		return nil, 0, err
 	}
 
-	defer count.Close()
-	total := 0
-	count.Next()
-	count.Scan(&total)
-
-	rows, err := dao.DAO.Query(
-		"SELECT * FROM denpa ORDER BY singers, title",
-	)
-	if err != nil {
+	var models []denpaModel
+	if err := dao.db.Order("singers, title").Find(&models).Error; err != nil {
 		fmt.Println("Query error: ", err)
 		return nil, 0, err
 	}
-	defer rows.Close()
 
-	var denpa []*objects.Denpa
-	for rows.Next(){
-		var dnp objects.Denpa
-		err := rows.Scan(&dnp.Id, &dnp.Title, &dnp.Thumbnail, &dnp.Url, &dnp.Singers)
-		if err != nil {
-			fmt.Println("Query error: ", err)
-			return nil, 0, err
-		}
-		denpa = append(denpa, &dnp)
+	var denpas []*objects.Denpa
+	for _, model := range models {
+		denpas = append(denpas, model.toObject())
 	}
-	return denpa, total, nil
+	return denpas, int(total), nil
 }
