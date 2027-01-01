@@ -5,6 +5,7 @@ import (
 	dto_in "chatapp/dto/in"
 	"chatapp/dto/in/opcodes"
 	dto_out "chatapp/dto/out"
+	"chatapp/middlewares"
 	"chatapp/objects"
 	service "chatapp/services"
 	"fmt"
@@ -62,7 +63,7 @@ func (c *MessageController) HandleMessageHistory(ctx *gin.Context) {
 func (c *MessageController) HandleSendMessage(ctx *gin.Context) {
 	token := ctx.GetHeader("Authorization")
 	user := c.userService.Validate(token)
-	if user == nil {
+	if user == nil || user.Permission < objects.Verified {
 		ctx.Status(http.StatusForbidden)
 		println("POST /message user not found")
 		return
@@ -146,8 +147,8 @@ func (c *MessageController) HandleEditMessage(ctx *gin.Context) {
 func (c *MessageController) HandleDeleteMessage(ctx *gin.Context) {
 	token := ctx.GetHeader("Authorization")
 	user := c.userService.Validate(token)
-	if user == nil {
-		ctx.Status(http.StatusNotFound)
+	if user == nil || user.Permission < objects.Verified {
+		ctx.Status(403)
 		return
 	}
 	var dto dto_in.DeleteMessage
@@ -225,9 +226,13 @@ func NewMessageController(router *gin.RouterGroup, config *appconfig.Config, mes
 		broadcast:      broadcast,
 	}
 
-	router.Any("/auth", c.HandleMessageHistory)
+	router.Use(middlewares.CorsMiddleware(config))
+
+	router.Any("/auth" ,c.HandleMessageHistory)
 	router.POST("/deletemessage", c.HandleDeleteMessage)
+	router.OPTIONS("/deletemessage")
 	router.POST("/editmessage", c.HandleEditMessage)
+	router.OPTIONS("/editmessage")
 	router.GET("/message/:offset", c.HandleLoadMoreMessages)
 	router.OPTIONS("/message/:offset", c.HandleLoadMoreMessages)
 	router.POST("/message", c.HandleSendMessage)

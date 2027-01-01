@@ -12,6 +12,7 @@ type Config struct {
 		Port int    `yaml:"port"`
 		Mode string `yaml:"mode"`
 		TLS  bool   `yaml:"tls"`
+		Prod bool   `yaml:"prod"`
 		MessageLimit int `yaml:"message_limit"`
 	} `yaml:"server"`
 

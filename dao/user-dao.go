@@ -98,7 +98,7 @@ func (dao *userDao) FindById(id int) (*objects.User, error) {
 }
 
 func (dao *userDao) UpdateById(id int, user objects.User) (*objects.User, error) {
-	result := dao.db.Model(&userModel{}).Where("id = ?", id).Updates(map[string]interface{}{
+	result := dao.db.Model(&userModel{}).Where("id = ?", id).Updates(map[string]any{
 		"username":   user.Username,
 		"password":   user.Password,
 		"avatar":     user.Avatar,

@@ -24,6 +24,7 @@ type User struct {
 	Password   string `json:"password"`
 	Avatar     string `json:"avatar"`
 	Permission int    `json:"permission"`
+	FavoriteCharacter string `json:"favorite_character"`
 	Bio        string `json:"bio"`
 }
 
